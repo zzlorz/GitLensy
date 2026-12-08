@@ -15,11 +15,12 @@ import {
   FileArchive,
   Image as FileImageIcon,
   ExternalLink,
+  Terminal,
   Copy,
   Loader2,
   AlertCircle,
 } from "lucide-react";
-import { openPath } from "../api/tauri";
+import { openPath, openTerminal } from "../api/tauri";
 import type { GitStatus, ChangedFile, FileStatus } from "../types";
 import { useI18n } from "../i18n";
 
@@ -424,7 +425,7 @@ export default function FolderTree({
     e.stopPropagation();
     setContextMenu({
       x: Math.min(e.clientX, window.innerWidth - 240),
-      y: Math.min(e.clientY, window.innerHeight - 200),
+      y: Math.min(e.clientY, window.innerHeight - 230),
       node,
     });
   }, []);
@@ -552,6 +553,19 @@ export default function FolderTree({
             <FolderOpen size={13} />
             <span>{t("projectSidebar.revealInExplorer")}</span>
           </button>
+          {contextMenu.node.isDirectory && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                openTerminal(contextMenu.node.fullPath).catch(() => {});
+                setContextMenu(null);
+              }}
+            >
+              <Terminal size={13} />
+              <span>{t("projectSidebar.openInTerminal")}</span>
+            </button>
+          )}
           <button
             type="button"
             className="context-menu-item"

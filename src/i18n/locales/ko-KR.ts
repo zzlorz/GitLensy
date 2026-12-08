@@ -309,6 +309,7 @@ export const koKR: TranslationSchema = {
     openOtherRepo: "다른 저장소 열기...",
     openInExplorer: "파일 탐색기에서 열기",
     openInEditor: "외부 편집기로 열기",
+    openInTerminal: "터미널에서 열기",
     copyRepoPath: "저장소 절대 경로 복사",
     removeFromRecent: "최근 목록에서 제거",
     changesCount: "{count}개 변경사항",

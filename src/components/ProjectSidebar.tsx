@@ -11,12 +11,13 @@ import {
   Search,
   X,
   ExternalLink,
+  Terminal,
   Copy,
   Trash2,
 } from "lucide-react";
 import FolderTree from "./FolderTree";
 import RepoAvatar from "./RepoAvatar";
-import { getRepoChangeCount, openPath } from "../api/tauri";
+import { getRepoChangeCount, openPath, openTerminal } from "../api/tauri";
 import type { GitStatus, RecentRepo } from "../types";
 import { useI18n } from "../i18n";
 
@@ -119,6 +120,87 @@ function ProjectNode({
   );
 }
 
+/** 仓库项右键菜单（折叠态与展开态共用） */
+function RepoContextMenu({
+  contextMenu,
+  onClose,
+  onRemove,
+}: {
+  contextMenu: { x: number; y: number; repo: RecentRepo };
+  onClose: () => void;
+  onRemove: (path: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="context-menu"
+      style={{ left: contextMenu.x, top: contextMenu.y }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="context-menu-title" title={contextMenu.repo.path}>
+        {contextMenu.repo.name}
+      </div>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => {
+          openPath(contextMenu.repo.path, "explorer").catch(() => {});
+          onClose();
+        }}
+      >
+        <FolderOpen size={13} />
+        <span>{t("projectSidebar.openInExplorer")}</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => {
+          openPath(contextMenu.repo.path, "editor").catch(() => {});
+          onClose();
+        }}
+      >
+        <ExternalLink size={13} />
+        <span>{t("projectSidebar.openInEditor")}</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => {
+          openTerminal(contextMenu.repo.path).catch(() => {});
+          onClose();
+        }}
+      >
+        <Terminal size={13} />
+        <span>{t("projectSidebar.openInTerminal")}</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => {
+          navigator.clipboard?.writeText(contextMenu.repo.path);
+          onClose();
+        }}
+      >
+        <Copy size={13} />
+        <span>{t("projectSidebar.copyRepoPath")}</span>
+      </button>
+      <div className="context-menu-hint" />
+      <button
+        type="button"
+        className="context-menu-item"
+        style={{ color: "var(--error-color)" }}
+        onClick={() => {
+          onRemove(contextMenu.repo.path);
+          onClose();
+        }}
+      >
+        <Trash2 size={13} />
+        <span>{t("projectSidebar.removeFromRecent")}</span>
+      </button>
+    </div>
+  );
+}
+
 export default function ProjectSidebar({
   repos,
   currentRepoPath,
@@ -184,7 +266,7 @@ export default function ProjectSidebar({
     e.stopPropagation();
     setContextMenu({
       x: Math.min(e.clientX, window.innerWidth - 240),
-      y: Math.min(e.clientY, window.innerHeight - 200),
+      y: Math.min(e.clientY, window.innerHeight - 240),
       repo,
     });
   };
@@ -320,6 +402,7 @@ export default function ProjectSidebar({
                 >
                   <RepoAvatar
                     repoName={repo.name}
+                    colorKey={repo.path}
                     index={avatarIndexByPath.get(repo.path) ?? null}
                     size={24}
                   />
@@ -344,61 +427,11 @@ export default function ProjectSidebar({
         </div>
 
         {contextMenu && (
-          <div
-            className="context-menu"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="context-menu-title" title={contextMenu.repo.path}>
-              {contextMenu.repo.name}
-            </div>
-            <button
-              type="button"
-              className="context-menu-item"
-              onClick={() => {
-                openPath(contextMenu.repo.path, "explorer").catch(() => {});
-                setContextMenu(null);
-              }}
-            >
-              <FolderOpen size={13} />
-              <span>{t("projectSidebar.openInExplorer")}</span>
-            </button>
-            <button
-              type="button"
-              className="context-menu-item"
-              onClick={() => {
-                openPath(contextMenu.repo.path, "editor").catch(() => {});
-                setContextMenu(null);
-              }}
-            >
-              <ExternalLink size={13} />
-              <span>{t("projectSidebar.openInEditor")}</span>
-            </button>
-            <button
-              type="button"
-              className="context-menu-item"
-              onClick={() => {
-                navigator.clipboard?.writeText(contextMenu.repo.path);
-                setContextMenu(null);
-              }}
-            >
-              <Copy size={13} />
-              <span>{t("projectSidebar.copyRepoPath")}</span>
-            </button>
-            <div className="context-menu-hint" />
-            <button
-              type="button"
-              className="context-menu-item"
-              style={{ color: "var(--error-color)" }}
-              onClick={() => {
-                onRemove(contextMenu.repo.path);
-                setContextMenu(null);
-              }}
-            >
-              <Trash2 size={13} />
-              <span>{t("projectSidebar.removeFromRecent")}</span>
-            </button>
-          </div>
+          <RepoContextMenu
+            contextMenu={contextMenu}
+            onClose={() => setContextMenu(null)}
+            onRemove={onRemove}
+          />
         )}
       </div>
     );
@@ -469,61 +502,11 @@ export default function ProjectSidebar({
       </button>
 
       {contextMenu && (
-        <div
-          className="context-menu"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="context-menu-title" title={contextMenu.repo.path}>
-            {contextMenu.repo.name}
-          </div>
-          <button
-            type="button"
-            className="context-menu-item"
-            onClick={() => {
-              openPath(contextMenu.repo.path, "explorer").catch(() => {});
-              setContextMenu(null);
-            }}
-          >
-            <FolderOpen size={13} />
-            <span>{t("projectSidebar.openInExplorer")}</span>
-          </button>
-          <button
-            type="button"
-            className="context-menu-item"
-            onClick={() => {
-              openPath(contextMenu.repo.path, "editor").catch(() => {});
-              setContextMenu(null);
-            }}
-          >
-            <ExternalLink size={13} />
-            <span>{t("projectSidebar.openInEditor")}</span>
-          </button>
-          <button
-            type="button"
-            className="context-menu-item"
-            onClick={() => {
-              navigator.clipboard?.writeText(contextMenu.repo.path);
-              setContextMenu(null);
-            }}
-          >
-            <Copy size={13} />
-            <span>{t("projectSidebar.copyRepoPath")}</span>
-          </button>
-          <div className="context-menu-hint" />
-          <button
-            type="button"
-            className="context-menu-item"
-            style={{ color: "var(--error-color)" }}
-            onClick={() => {
-              onRemove(contextMenu.repo.path);
-              setContextMenu(null);
-            }}
-          >
-            <Trash2 size={13} />
-            <span>{t("projectSidebar.removeFromRecent")}</span>
-          </button>
-        </div>
+        <RepoContextMenu
+          contextMenu={contextMenu}
+          onClose={() => setContextMenu(null)}
+          onRemove={onRemove}
+        />
       )}
     </div>
   );

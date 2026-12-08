@@ -307,6 +307,7 @@ export const zhCN = {
     openOtherRepo: "打开其他仓库...",
     openInExplorer: "在文件资源管理器中打开",
     openInEditor: "用外部编辑器打开",
+    openInTerminal: "在终端中打开",
     copyRepoPath: "复制仓库绝对路径",
     removeFromRecent: "从最近列表移除",
     changesCount: "{count} 处变更",

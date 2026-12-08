@@ -114,9 +114,9 @@ export async function getCommitFileDiff(
   });
 }
 
-/** 在仓库根目录打开一个新的 PowerShell 窗口 */
-export async function openTerminal(): Promise<void> {
-  return invoke<void>("open_terminal");
+/** 在指定目录（默认当前仓库根目录）打开一个新的 PowerShell 窗口 */
+export async function openTerminal(path?: string): Promise<void> {
+  return invoke<void>("open_terminal", { path: path ?? null });
 }
 
 // 外部编辑器设置（默认 VS Code: code）

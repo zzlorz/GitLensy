@@ -145,20 +145,47 @@ pub async fn get_commit_file_diff(
     history::get_commit_file_diff(&path, &hash, &file_path, old_path.as_deref())
 }
 
-/// 在仓库根目录打开一个新的 Windows PowerShell 窗口。
-#[tauri::command]
-pub async fn open_terminal(state: State<'_, AppState>) -> AppResult<()> {
-    let path = {
-        let repo_path = state.repo_path.lock().unwrap();
-        repo_path
-            .as_ref()
-            .ok_or(crate::error::AppError::NoRepository)?
-            .clone()
+/// 解析要在终端中打开的目标目录：传入路径时校验存在性（文件自动取其父目录），
+/// 未传入或为空时回退到当前已打开的仓库根目录。
+fn resolve_terminal_dir(
+    path: Option<String>,
+    state: &State<'_, AppState>,
+) -> AppResult<std::path::PathBuf> {
+    let target_raw = match path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+        Some(p) => p,
+        None => repo_path_of(state)?,
     };
+    resolve_existing_dir(&target_raw)
+}
+
+fn resolve_existing_dir(target_raw: &str) -> AppResult<std::path::PathBuf> {
+    let target = Path::new(target_raw);
+    if !target.exists() {
+        return Err(AppError::PathNotFound(target_raw.to_string()));
+    }
+    if target.is_file() {
+        Ok(target.parent().unwrap_or(target).to_path_buf())
+    } else {
+        Ok(target.to_path_buf())
+    }
+}
+
+/// 在指定目录（未传时为仓库根目录）打开一个新的 Windows PowerShell 窗口。
+#[tauri::command]
+pub async fn open_terminal(
+    path: Option<String>,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    let dir_path = resolve_terminal_dir(path, &state)?;
+
+    #[cfg(windows)]
+    let cwd = to_native_windows_path(&dir_path.to_string_lossy());
+    #[cfg(not(windows))]
+    let cwd = dir_path;
 
     let spawn = |exe: &str| -> std::io::Result<std::process::Child> {
         let mut command = std::process::Command::new(exe);
-        command.current_dir(&path);
+        command.current_dir(&cwd);
 
         // 显式重置 stdin/stdout/stderr，让 PowerShell 拥有完整的控制台 I/O，
         // 避免从 Tauri GUI 进程继承到空句柄导致无法输入。
@@ -1606,6 +1633,35 @@ mod operation_tests {
         std::fs::write(dir.join(".git").join("CHERRY_PICK_HEAD"), "deadbeef")
             .expect("create cherry-pick marker");
         assert!(cherry_pick_in_progress(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_terminal_target_directory() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("gitlensy-term-test-{}", unique));
+        let sub = dir.join("nested");
+        std::fs::create_dir_all(&sub).expect("create test dirs");
+        let file = sub.join("sample.txt");
+        std::fs::write(&file, "hi").expect("create test file");
+
+        assert_eq!(
+            resolve_existing_dir(&sub.to_string_lossy()).expect("dir resolves"),
+            sub
+        );
+        assert_eq!(
+            resolve_existing_dir(&file.to_string_lossy()).expect("file resolves to parent"),
+            sub
+        );
+        let missing = dir.join("does-not-exist");
+        assert!(matches!(
+            resolve_existing_dir(&missing.to_string_lossy()),
+            Err(AppError::PathNotFound(_))
+        ));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

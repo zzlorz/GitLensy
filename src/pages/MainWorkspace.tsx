@@ -3,11 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import {
   GitBranch, RotateCw, FolderSync, Terminal, MoreHorizontal, Tag, Archive, ArchiveRestore, Trash2,
   FileCode2, AlertTriangle, Loader2, GitCommit, Search, Settings, X,
-  Download, Upload, ChevronDown, Check, ExternalLink, Plus, Undo2,
+  Download, Upload, ChevronDown, Check, ExternalLink,
   Pencil, GitMerge, GitCompare, RotateCcw, Copy,
 } from "lucide-react";
 import CommitList from "../components/CommitList";
 import CommitChangesView from "../components/CommitChangesView";
+import CommitComposer from "../components/CommitComposer";
 import FileList from "../components/FileList";
 import DiffViewer from "../components/DiffViewer";
 import AllChangesView from "../components/AllChangesView";
@@ -1217,7 +1218,7 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
     if (amendMode) {
       // Amend 允许只改提交信息，也允许只追加暂存内容（沿用原信息）
       if (!message && stagedCount === 0) return;
-    } else if (!message) {
+    } else if (!message || stagedCount === 0) {
       return;
     }
     setCommitting(true);
@@ -1242,6 +1243,13 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
       setCommitting(false);
     }
   }, [amendMode, commitMessage, committing, status?.staged.length, loadStatus, refreshHistory]);
+
+  // 暂存区清空时自动退出 Amend 模式，避免下次暂存文件时状态残留
+  useEffect(() => {
+    if ((status?.staged.length ?? 0) === 0) {
+      setAmendMode(false);
+    }
+  }, [status?.staged.length]);
 
   const isMac = useMemo(() => {
     return typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
@@ -1805,7 +1813,7 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
         </div>
       )}
 
-      {error && !showUncommitted && (
+      {error && (!showUncommitted || Boolean(selectedFolderFile)) && (
         <div className="global-error-bar">
           <AlertTriangle size={13} />
           <span>{error}</span>
@@ -1912,18 +1920,53 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
             tagsByCommit={tagsByCommit}
             uncommittedContent={
               status ? (
-                <FileList
-                  status={status}
-                  selectedPath={selectedFile?.path ?? null}
-                  onSelect={handleSelectChangedFile}
-                  onRevert={handleRevert}
-                  onStage={handleStage}
-                  onUnstage={handleUnstage}
-                  onPreview={handlePreviewChangedFile}
-                  onOpenAllChanges={handleOpenAllChanges}
-                  onStageAll={handleStageAll}
-                  onDiscardAll={() => setConfirmDiscardAll(true)}
-                />
+                <>
+                  <FileList
+                    status={status}
+                    selectedPath={selectedFile?.path ?? null}
+                    onSelect={handleSelectChangedFile}
+                    onRevert={handleRevert}
+                    onStage={handleStage}
+                    onUnstage={handleUnstage}
+                    onPreview={handlePreviewChangedFile}
+                    onOpenAllChanges={handleOpenAllChanges}
+                    onStageAll={handleStageAll}
+                    onDiscardAll={() => setConfirmDiscardAll(true)}
+                  />
+                  {showSync && (
+                    <div className="sidebar-uncommitted-actions">
+                      <button
+                        type="button"
+                        className="uncommitted-sync-btn"
+                        onClick={handleSync}
+                        disabled={syncing}
+                        title={t("uncommittedPanel.syncTooltip")}
+                      >
+                        <FolderSync size={12} />
+                        <span>{syncing ? t("uncommittedPanel.syncing") : t("uncommittedPanel.syncChanges")}</span>
+                        {syncStatus && syncStatus.ahead > 0 && (
+                          <span className="uncommitted-sync-count" title={t("uncommittedPanel.syncAheadTooltip", { count: syncStatus.ahead })}>
+                            {syncStatus.ahead}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                  {status.staged.length > 0 && (
+                    <CommitComposer
+                      message={commitMessage}
+                      onMessageChange={setCommitMessage}
+                      onKeyDown={handleCommitKeyDown}
+                      onCommit={handleCommit}
+                      amendMode={amendMode}
+                      onToggleAmend={() => setAmendMode((v) => !v)}
+                      committing={committing}
+                      hasCommits={commits.length > 0}
+                      stagedCount={status.staged.length}
+                      isMac={isMac}
+                    />
+                  )}
+                </>
               ) : undefined
             }
           />
@@ -1946,177 +1989,6 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
           <div className="history-main-content">
             {showUncommitted ? (
               <div className="uncommitted-changes-panel">
-                <div className="uncommitted-commit-bar">
-                  <div className="uncommitted-header">
-                    <div className="uncommitted-header-left">
-                      <span className="uncommitted-header-title">
-                        <FileCode2 size={14} />
-                        <span>{t("uncommittedPanel.title")}</span>
-                        <span className="uncommitted-header-count" title={t("uncommittedPanel.totalChangesTooltip")}>
-                          {changesCount}
-                        </span>
-                      </span>
-                      {status && (
-                        <div className="uncommitted-header-tags">
-                          <span
-                            className={`uncommitted-tag staged ${status.staged.length > 0 ? "has-items" : ""}`}
-                            title={t("uncommittedPanel.stagedBadgeTooltip", { count: status.staged.length })}
-                          >
-                            {t("uncommittedPanel.stagedBadge", { count: status.staged.length })}
-                          </span>
-                          <span
-                            className={`uncommitted-tag unstaged ${status.unstaged.length > 0 ? "has-items" : ""}`}
-                            title={t("uncommittedPanel.unstagedBadgeTooltip", { count: status.unstaged.length })}
-                          >
-                            {t("uncommittedPanel.unstagedBadge", { count: status.unstaged.length })}
-                          </span>
-                          {conflictCount > 0 && (
-                            <span
-                              className="uncommitted-tag conflict has-items"
-                              title={t("uncommittedPanel.conflictBadgeTooltip")}
-                            >
-                              {t("uncommittedPanel.conflictBadge", { count: conflictCount })}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="uncommitted-header-actions">
-                      <button
-                        type="button"
-                        className="uncommitted-toolbar-btn"
-                        onClick={handleStageAll}
-                        disabled={changesCount === 0 || (status?.unstaged.length ?? 0) === 0}
-                        title={t("uncommittedPanel.stageAllTooltip")}
-                      >
-                        <Plus size={13} />
-                        <span>{t("uncommittedPanel.stageAll")}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="uncommitted-toolbar-btn danger"
-                        onClick={() => setConfirmDiscardAll(true)}
-                        disabled={changesCount === 0 || (status?.unstaged.length ?? 0) === 0}
-                        title={t("uncommittedPanel.discardAllTooltip")}
-                      >
-                        <Undo2 size={13} />
-                        <span>{t("uncommittedPanel.discardAll")}</span>
-                      </button>
-
-                      {showSync && (
-                        <>
-                          <div className="uncommitted-header-divider" />
-                          <button
-                            type="button"
-                            className="uncommitted-sync-btn"
-                            onClick={handleSync}
-                            disabled={syncing}
-                            title={t("uncommittedPanel.syncTooltip")}
-                          >
-                            <FolderSync size={13} />
-                            <span>{syncing ? t("uncommittedPanel.syncing") : t("uncommittedPanel.syncChanges")}</span>
-                            {syncStatus && syncStatus.ahead > 0 && (
-                              <span className="uncommitted-sync-count" title={t("uncommittedPanel.syncAheadTooltip", { count: syncStatus.ahead })}>
-                                {syncStatus.ahead}
-                              </span>
-                            )}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="uncommitted-commit-row">
-                    <div className="uncommitted-commit-input-wrap">
-                      <textarea
-                        className="uncommitted-commit-input"
-                        placeholder={
-                          amendMode
-                            ? t("uncommittedPanel.amendPlaceholder")
-                            : (status?.staged.length ?? 0) === 0
-                              ? t("uncommittedPanel.commitPlaceholderEmpty", { key: isMac ? "⌘+Enter" : "Ctrl+Enter" })
-                              : t("uncommittedPanel.commitPlaceholder", { key: isMac ? "⌘+Enter" : "Ctrl+Enter" })
-                        }
-                        value={commitMessage}
-                        onChange={(e) => setCommitMessage(e.target.value)}
-                        onKeyDown={handleCommitKeyDown}
-                        rows={2}
-                        spellCheck={false}
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      className={`uncommitted-amend-toggle ${amendMode ? "active" : ""}`}
-                      onClick={() => setAmendMode((v) => !v)}
-                      disabled={committing || commits.length === 0}
-                      title={
-                        commits.length === 0
-                          ? t("uncommittedPanel.amendDisabledNoCommit")
-                          : amendMode
-                            ? t("uncommittedPanel.amendExitTooltip")
-                            : t("uncommittedPanel.amendTooltip")
-                      }
-                    >
-                      <Pencil size={13} />
-                      <span>{t("uncommittedPanel.amendBtn")}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="uncommitted-commit-btn"
-                      onClick={handleCommit}
-                      disabled={
-                        committing ||
-                        (amendMode
-                          ? !commitMessage.trim() && (status?.staged.length ?? 0) === 0
-                          : !commitMessage.trim() || (status?.staged.length ?? 0) === 0)
-                      }
-                      title={
-                        amendMode
-                          ? (status?.staged.length ?? 0) === 0
-                            ? t("uncommittedPanel.commitBtnAmendMsgOnlyTooltip")
-                            : t("uncommittedPanel.commitBtnAmendTooltip", { count: status?.staged.length, shortcut: isMac ? "⌘+Enter" : "Ctrl+Enter" })
-                          : (status?.staged.length ?? 0) === 0
-                            ? t("uncommittedPanel.commitBtnEmptyStageTooltip")
-                            : !commitMessage.trim()
-                              ? t("uncommittedPanel.commitBtnInputPrompt")
-                              : t("uncommittedPanel.commitBtnNormalTooltip", { count: status?.staged.length, shortcut: isMac ? "⌘+Enter" : "Ctrl+Enter" })
-                      }
-                    >
-                      <div className="uncommitted-commit-btn-content">
-                        {committing ? (
-                          <Loader2 size={14} className="spin" />
-                        ) : amendMode ? (
-                          <Pencil size={15} />
-                        ) : (
-                          <GitCommit size={15} />
-                        )}
-                        <span>
-                          {committing
-                            ? t("uncommittedPanel.committing")
-                            : amendMode
-                              ? t("uncommittedPanel.commitAmendBtn")
-                              : t("uncommittedPanel.commitBtn")}
-                        </span>
-                      </div>
-                      {(status?.staged.length ?? 0) > 0 ? (
-                        <span className="uncommitted-commit-btn-badge">
-                          {t("uncommittedPanel.filesStagedBadge", {
-                            count: status?.staged.length,
-                            shortcut: amendMode ? (isMac ? "⌘↵" : "Ctrl+↵") : (isMac ? "⌘↵" : "Ctrl+↵"),
-                          })}
-                        </span>
-                      ) : (
-                        <span className="uncommitted-commit-btn-badge muted">
-                          {amendMode ? t("uncommittedPanel.amendReuseBadge") : t("uncommittedPanel.stageEmptyBadge")}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                </div>
 
                 {error && (
                   <div className="error-message" style={{ margin: "10px 12px 0" }}>

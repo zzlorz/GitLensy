@@ -309,6 +309,7 @@ export const enUS: TranslationSchema = {
     openOtherRepo: "Open another repository...",
     openInExplorer: "Open in File Explorer",
     openInEditor: "Open with external editor",
+    openInTerminal: "Open in Terminal",
     copyRepoPath: "Copy repository absolute path",
     removeFromRecent: "Remove from recent list",
     changesCount: "{count} changes",

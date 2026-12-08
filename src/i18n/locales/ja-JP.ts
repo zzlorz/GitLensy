@@ -309,6 +309,7 @@ export const jaJP: TranslationSchema = {
     openOtherRepo: "別のリポジトリを開く...",
     openInExplorer: "エクスプローラーで開く",
     openInEditor: "外部エディタで開く",
+    openInTerminal: "ターミナルで開く",
     copyRepoPath: "リポジトリの絶対パスをコピー",
     removeFromRecent: "最近の履歴から削除",
     changesCount: "{count} 件の変更",
