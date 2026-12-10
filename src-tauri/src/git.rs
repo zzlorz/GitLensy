@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::error::{AppError, AppResult};
 
@@ -17,10 +17,7 @@ fn git_command() -> Command {
 }
 
 /// 把 Git 的 stderr / stdout 合并成一条可展示的错误详情。
-///
-/// Git 有时把关键提示写到 stdout（例如 "Updating a..b"），错误写到 stderr；
-/// 只取 stderr 可能丢失上下文，因此两者都保留，stderr 放在前面。
-fn format_git_failure(args: &[&str], output: &std::process::Output) -> String {
+fn format_git_failure(args: &[&str], output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
 
@@ -34,18 +31,74 @@ fn format_git_failure(args: &[&str], output: &std::process::Output) -> String {
     format!("git {} failed:\n{}", args.join(" "), detail)
 }
 
+/// 检查 stderr 中是否包含 index.lock 类残留锁文件的典型报错。
+/// Git 在锁冲突时会输出：
+///   "fatal: Unable to create '.git/index.lock': File exists."
+///   "Another git process seems to be running ..."
+/// 我们只在真正命中这类文案时才触发清理。
+fn is_lock_conflict(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    let lower = text.to_ascii_lowercase();
+    lower.contains("index.lock")
+        || (lower.contains("lock") && lower.contains("file exists"))
+        || lower.contains("another git process seems to be running")
+}
+
+/// 尝试删除常见的残留锁文件。
+/// 这些锁文件如果是活跃进程持有，Windows 会拒绝删除；
+/// 忽略删除错误即可，真正被占用时重试同样会再次失败，不会造成误删。
+fn try_cleanup_lock(repo_path: &Path) {
+    let git_dir = repo_path.join(".git");
+    let lock_candidates = [
+        git_dir.join("index.lock"),
+        git_dir.join("HEAD.lock"),
+        git_dir.join("MERGE_HEAD.lock"),
+        git_dir.join("CHERRY_PICK_HEAD.lock"),
+        git_dir.join("rebase-apply").join("apply-whitespace.lock"),
+        git_dir.join("rebase-merge").join("merge-msg.lock"),
+    ];
+    for lock in &lock_candidates {
+        let _ = std::fs::remove_file(lock);
+    }
+}
+
+/// 执行一次 git 命令；如果因残留 index.lock 失败，清理后重试一次。
+///
+/// 返回 Result<Output, io::Error>：io 错误表示子进程根本没启动（如 git 未安装），
+/// 这种情况不属于"残留锁"范畴，直接向上传播让调用方决定怎么处理。
+fn run_git_with_auto_lock_cleanup(
+    repo_path: &Path,
+    args: &[&str],
+) -> Result<Output, std::io::Error> {
+    // 第一次尝试
+    let mut output = git_command()
+        .args(["-c", "core.quotePath=false"])
+        .args(args)
+        .current_dir(repo_path)
+        .output()?;
+
+    if !output.status.success() && is_lock_conflict(&output.stderr) {
+        try_cleanup_lock(repo_path);
+
+        // 重试一次；如果重试的 io 层面失败（几乎不会），返回旧的 output
+        if let Ok(retry_output) = git_command()
+            .args(["-c", "core.quotePath=false"])
+            .args(args)
+            .current_dir(repo_path)
+            .output()
+        {
+            output = retry_output;
+        }
+    }
+
+    Ok(output)
+}
+
 /// Run a git command in the specified working directory and return stdout as bytes.
 pub fn run_git_bytes<P: AsRef<Path>>(repo_path: P, args: &[&str]) -> AppResult<Vec<u8>> {
     let repo_path = repo_path.as_ref();
 
-    // `core.quotePath=false` 让 Git 直接输出 UTF-8 路径，
-    // 而不是把中文等非 ASCII 字符转义成 `"\344\270\255"` 形式。
-    let output = git_command()
-        .args(["-c", "core.quotePath=false"])
-        .args(args)
-        .current_dir(repo_path)
-        .output()
-        .map_err(AppError::Io)?;
+    let output = run_git_with_auto_lock_cleanup(repo_path, args).map_err(AppError::Io)?;
 
     if !output.status.success() {
         return Err(AppError::GitCommand(format_git_failure(args, &output)));
@@ -84,15 +137,11 @@ pub fn is_git_repo<P: AsRef<Path>>(path: P) -> bool {
 /// Run a git command, returning Ok(()) on success.
 ///
 /// 失败时把 Git 报错 stderr 连同命令信息一起拼进 AppError::GitCommand。
+/// 若因残留 index.lock 导致失败，会自动清理后重试一次。
 pub fn run_git<P: AsRef<Path>>(repo_path: P, args: &[&str]) -> AppResult<()> {
     let repo_path = repo_path.as_ref();
 
-    let output = git_command()
-        .args(["-c", "core.quotePath=false"])
-        .args(args)
-        .current_dir(repo_path)
-        .output()
-        .map_err(AppError::Io)?;
+    let output = run_git_with_auto_lock_cleanup(repo_path, args).map_err(AppError::Io)?;
 
     if !output.status.success() {
         return Err(AppError::GitCommand(format_git_failure(args, &output)));

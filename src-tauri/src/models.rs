@@ -185,7 +185,7 @@ pub struct CommitFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OperationState {
     pub in_progress: bool,
-    /// "rebase" | "cherry-pick" | "none"
+    /// "rebase" | "cherry-pick" | "merge" | "none"
     pub kind: String,
 }
 

@@ -239,6 +239,16 @@ export async function stashChanges(message?: string): Promise<void> {
   return invoke<void>("stash_changes", { message: message ?? null });
 }
 
+/** 只贮藏已暂存的修改（git stash push --staged），可指定文件路径 */
+export async function stashStagedOnly(message?: string, paths?: string[]): Promise<void> {
+  return invoke<void>("stash_staged_only", { message: message ?? null, paths: paths ?? null });
+}
+
+/** 贮藏工作区修改，保留暂存区（git stash push --keep-index），可指定文件路径 */
+export async function stashKeepIndex(message?: string, paths?: string[]): Promise<void> {
+  return invoke<void>("stash_keep_index", { message: message ?? null, paths: paths ?? null });
+}
+
 /** 列出当前仓库的贮藏记录 */
 export async function getStashList(): Promise<StashEntry[]> {
   return invoke<StashEntry[]>("get_stash_list");
@@ -342,6 +352,14 @@ export async function continueCherryPick(): Promise<void> {
 
 export async function abortCherryPick(): Promise<void> {
   return invoke<void>("abort_cherry_pick");
+}
+
+export async function continueMerge(): Promise<void> {
+  return invoke<void>("continue_merge");
+}
+
+export async function abortMerge(): Promise<void> {
+  return invoke<void>("abort_merge");
 }
 
 // ── 提交增强 ────────────────────────────────────────────────────────

@@ -135,8 +135,8 @@ export interface CommitFile {
   deletions: number;
 }
 
-/** 当前仓库是否处于 rebase / cherry-pick 等多步操作中 */
+/** 当前仓库是否处于 rebase / cherry-pick / merge 等多步操作中 */
 export interface OperationState {
   in_progress: boolean;
-  kind: "rebase" | "cherry-pick" | "none";
+  kind: "rebase" | "cherry-pick" | "merge" | "none";
 }

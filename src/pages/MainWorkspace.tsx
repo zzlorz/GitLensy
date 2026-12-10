@@ -19,7 +19,7 @@ import FilePreview from "../components/FilePreview";
 import ProjectSidebar from "../components/ProjectSidebar";
 import { WindowControls, WindowResizeHandles } from "../components/WindowControls";
 import type { RepositoryInfo, GitStatus, ChangedFile, DiffView, FileDiff, CommitInfo, RecentRepo, SyncStatus, StashEntry, TagEntry, BranchList, OperationState } from "../types";
-import { getStatus, getFileDiff, saveCurrentRepo, getCommitLog, openTerminal, revertFile, stageFile, stageAll, discardAllUnstaged, commitChanges, getSyncStatus, syncChanges, pullChanges, fetchChanges, pushChanges, createBranch, createTag, getTags, deleteTag, pushTag, stashChanges, getStashList, popStash, applyStash, dropStash, clearStashes, getBranches, checkoutBranch, openPath, getRecentRepos, openRepository, removeRecentRepo, deleteBranch, renameBranch, mergeBranch, rebaseBranch, cherryPickCommit, amendCommit, undoLastCommit, getOperationState, continueRebase, abortRebase, continueCherryPick, abortCherryPick } from "../api/tauri";
+import { getStatus, getFileDiff, saveCurrentRepo, getCommitLog, openTerminal, revertFile, stageFile, stageAll, discardAllUnstaged, commitChanges, getSyncStatus, syncChanges, pullChanges, fetchChanges, pushChanges, createBranch, createTag, getTags, deleteTag, pushTag, stashChanges, stashStagedOnly, stashKeepIndex, getStashList, popStash, applyStash, dropStash, clearStashes, getBranches, checkoutBranch, openPath, getRecentRepos, openRepository, removeRecentRepo, deleteBranch, renameBranch, mergeBranch, rebaseBranch, cherryPickCommit, amendCommit, undoLastCommit, getOperationState, continueRebase, abortRebase, continueCherryPick, abortCherryPick, continueMerge, abortMerge } from "../api/tauri";
 import type { OpenMethod } from "../api/tauri";
 import { useI18n } from "../i18n";
 
@@ -167,6 +167,9 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
   const [tagPushBusy, setTagPushBusy] = useState<string | null>(null);
   /** 新建标签附注说明 */
   const [toolTagMessage, setToolTagMessage] = useState("");
+  /** 本次 stash 的来源与选中范围（null 表示来自"更多→贮藏变更"，贮藏全部） */
+  const [pendingStashScope, setPendingStashScope] = useState<"all" | "unstaged" | "staged">("all");
+  const [pendingStashPaths, setPendingStashPaths] = useState<string[] | null>(null);
   /** 新建标签目标提交（右键菜单触发） */
   const [toolTagCommit, setToolTagCommit] = useState<string | null>(null);
   /** 分支切换下拉 */
@@ -626,22 +629,32 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
     }
   }, [loadStatus]);
 
-  /** 暂存所有变更（git add -A） */
-  const handleStageAll = useCallback(async () => {
+  /** 暂存变更；paths 指定时只暂存这些文件，否则全部 */
+  const handleStageAll = useCallback(async (paths?: string[]) => {
     try {
-      await stageAll();
+      if (paths && paths.length > 0) {
+        for (const p of paths) {
+          await stageFile(p);
+        }
+      } else {
+        await stageAll();
+      }
       await loadStatus();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [loadStatus]);
 
-  /** 取消所有暂存（保留工作区修改，逐文件取消暂存后统一刷新） */
-  const handleUnstageAll = useCallback(async () => {
-    if (!status || status.staged.length === 0) return;
+  /** 取消暂存；paths 指定时只取消这些文件，否则全部 */
+  const handleUnstageAll = useCallback(async (paths?: string[]) => {
+    if (!status) return;
     try {
-      for (const file of status.staged) {
-        await revertFile(file.path, "staged");
+      const targets = paths && paths.length > 0
+        ? paths
+        : status.staged.map((f) => f.path);
+      if (targets.length === 0) return;
+      for (const p of targets) {
+        await revertFile(p, "staged");
       }
       await loadStatus();
     } catch (e) {
@@ -649,11 +662,28 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
     }
   }, [loadStatus, status]);
 
-  /** 确认放弃所有工作区变更 */
+  /** 等待确认放弃的文件路径；null 表示全部，空数组表示无操作 */
+  const [discardPendingPaths, setDiscardPendingPaths] = useState<string[] | null>(null);
+
+  /** 点击放弃按钮：存储目标路径并弹出确认 */
+  const handleRequestDiscard = useCallback((paths?: string[]) => {
+    setDiscardPendingPaths(paths ?? null);
+    setConfirmDiscardAll(true);
+  }, []);
+
+  /** 确认放弃工作区变更（按存储的目标路径执行） */
   const handleDiscardAllConfirm = useCallback(async () => {
     setConfirmDiscardAll(false);
+    const pending = discardPendingPaths;
+    setDiscardPendingPaths(null);
     try {
-      await discardAllUnstaged();
+      if (pending && pending.length > 0) {
+        for (const p of pending) {
+          await revertFile(p, "unstaged");
+        }
+      } else {
+        await discardAllUnstaged();
+      }
       setSelectedFile(null);
       setDiff(null);
       setRightPanelMode("all");
@@ -661,7 +691,27 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [loadStatus]);
+  }, [discardPendingPaths, loadStatus]);
+
+  /** 贮藏工作区修改，保留暂存区 (git stash --keep-index) —— 打开对话框 */
+  const handleStashUnstaged = useCallback((paths?: string[]) => {
+    setPendingStashScope("unstaged");
+    setPendingStashPaths(paths ?? null);
+    setToolInput("");
+    setToolError(null);
+    setToolAction("stash");
+    setToolMenuOpen(false);
+  }, []);
+
+  /** 只贮藏已暂存的修改 (git stash --staged) —— 打开对话框 */
+  const handleStashStaged = useCallback((paths?: string[]) => {
+    setPendingStashScope("staged");
+    setPendingStashPaths(paths ?? null);
+    setToolInput("");
+    setToolError(null);
+    setToolAction("stash");
+    setToolMenuOpen(false);
+  }, []);
 
   /** 点击文件条目：右侧展示变更对比 */
   const handleSelectChangedFile = useCallback((file: ChangedFile) => {
@@ -792,6 +842,12 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
     setToolTagMessage("");
     if (action !== "tag") {
       setToolTagCommit(null);
+    }
+
+    // 贮藏对话框：重置 scope 为"全部"（来自更多菜单）
+    if (action === "stash") {
+      setPendingStashScope("all");
+      setPendingStashPaths(null);
     }
 
     // 贮藏列表：打开时即时拉取
@@ -1148,6 +1204,8 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
         await continueRebase();
       } else if (kind === "cherry-pick") {
         await continueCherryPick();
+      } else if (kind === "merge") {
+        await continueMerge();
       }
       await loadStatus();
       await refreshHistory();
@@ -1181,6 +1239,8 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
         await abortRebase();
       } else if (kind === "cherry-pick") {
         await abortCherryPick();
+      } else if (kind === "merge") {
+        await abortMerge();
       }
       setSelectedFile(null);
       setDiff(null);
@@ -1229,7 +1289,15 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
         setToolTagMessage("");
         getTags().then(setTags).catch(() => {});
       } else if (toolAction === "stash") {
-        await stashChanges(value || undefined);
+        const stashMsg = value || undefined;
+        if (pendingStashScope === "unstaged") {
+          await stashKeepIndex(stashMsg, pendingStashPaths ?? undefined);
+        } else if (pendingStashScope === "staged") {
+          await stashStagedOnly(stashMsg, pendingStashPaths ?? undefined);
+        } else {
+          // 来自顶部菜单：贮藏全部（含未跟踪）
+          await stashChanges(stashMsg);
+        }
         setSelectedFile(null);
         setDiff(null);
         setRightPanelMode("diff");
@@ -1242,7 +1310,22 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
     } finally {
       setToolBusy(false);
     }
-  }, [toolAction, toolBusy, toolInput, toolTagMessage, toolTagCommit, repo.path, onRepoUpdate, loadStatus, refreshHistory, t]);
+  }, [toolAction, toolBusy, toolInput, toolTagMessage, toolTagCommit, repo.path, onRepoUpdate, loadStatus, refreshHistory, t, pendingStashScope, pendingStashPaths]);
+
+  /** 本次 stash 对话框里要展示的文件预览 */
+  const stashPreviewFiles = useMemo<ChangedFile[]>(() => {
+    if (!status) return [];
+    let pool: ChangedFile[] = [];
+    if (pendingStashScope === "staged") pool = [...status.staged];
+    else if (pendingStashScope === "unstaged") pool = [...status.unstaged];
+    else pool = [...status.unstaged, ...status.staged];
+
+    if (pendingStashPaths && pendingStashPaths.length > 0) {
+      const set = new Set(pendingStashPaths);
+      pool = pool.filter((f) => set.has(f.path));
+    }
+    return pool;
+  }, [status, pendingStashScope, pendingStashPaths]);
 
   /** 提交暂存区内容；Amend 模式下修正上一次提交 */
   const handleCommit = useCallback(async () => {
@@ -1815,7 +1898,11 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
         <div className={`git-operation-bar ${operationState.kind}`}>
           <GitMerge size={14} className="git-operation-icon" />
           <span className="git-operation-text">
-            {operationState.kind === "rebase" ? t("operationBar.rebaseInProgress") : t("operationBar.cherryPickInProgress")}
+            {operationState.kind === "rebase"
+              ? t("operationBar.rebaseInProgress")
+              : operationState.kind === "cherry-pick"
+                ? t("operationBar.cherryPickInProgress")
+                : t("operationBar.mergeInProgress")}
             {conflictCount > 0
               ? t("operationBar.hasConflictsDesc", { count: conflictCount })
               : t("operationBar.resolvedDesc")}
@@ -1968,8 +2055,10 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
                   onPreview={handlePreviewChangedFile}
                   onOpenAllChanges={handleOpenAllChanges}
                   onStageAll={handleStageAll}
-                  onDiscardAll={() => setConfirmDiscardAll(true)}
+                  onDiscardAll={handleRequestDiscard}
                   onUnstageAll={handleUnstageAll}
+                  onStashUnstaged={handleStashUnstaged}
+                  onStashStaged={handleStashStaged}
                 />
               ) : undefined
             }
@@ -2383,8 +2472,40 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
                     ? t("dialogs.newBranchHint")
                     : toolAction === "tag"
                       ? (toolTagCommit ? t("dialogs.newTagCommitHint", { hash: toolTagCommit.slice(0, 7) }) : t("dialogs.newTagHintWithMsg"))
-                      : t("dialogs.stashHint")}
+                      : stashPreviewFiles.length > 0
+                        ? t("dialogs.stashHintSelected", {
+                            scope:
+                              pendingStashScope === "staged"
+                                ? t("dialogs.stashScopeStaged")
+                                : pendingStashScope === "unstaged"
+                                  ? t("dialogs.stashScopeUnstaged")
+                                  : t("dialogs.stashScopeAll"),
+                            count: stashPreviewFiles.length,
+                          })
+                        : t("dialogs.stashHint")}
                 </div>
+                {toolAction === "stash" && stashPreviewFiles.length > 0 && (
+                  <div className="stash-preview-files">
+                    <div className="stash-preview-files-title">{t("dialogs.stashFilesTitle")}</div>
+                    <div className="stash-preview-files-list">
+                      {stashPreviewFiles.slice(0, 8).map((f) => (
+                        <div className="stash-preview-file-item" key={f.path} title={f.path}>
+                          {f.path}
+                        </div>
+                      ))}
+                      {stashPreviewFiles.length > 8 && (
+                        <div className="stash-preview-file-more">
+                          {t("dialogs.stashFilesMore", { count: stashPreviewFiles.length - 8 })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {toolAction === "stash" && stashPreviewFiles.length === 0 && (
+                  <div className="dialog-error" style={{ marginTop: 0 }}>
+                    {t("dialogs.stashNoFilesError")}
+                  </div>
+                )}
                 <input
                   autoFocus
                   className="dialog-input"
@@ -2439,7 +2560,7 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
                 <button
                   className="confirm-btn confirm-btn-primary"
                   onClick={handleToolSubmit}
-                  disabled={toolBusy || (toolAction !== "stash" && !toolInput.trim())}
+                  disabled={toolBusy || (toolAction !== "stash" && !toolInput.trim()) || (toolAction === "stash" && stashPreviewFiles.length === 0)}
                 >
                   {toolBusy
                     ? t("common.processing")
@@ -2476,7 +2597,7 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
       {confirmDiscardAll && (
         <ConfirmDialog
           title={t("dialogs.confirmDiscardAllTitle")}
-          message={t("dialogs.confirmDiscardAllMsg", { count: status?.unstaged.length ?? 0 })}
+          message={t("dialogs.confirmDiscardAllMsg", { count: discardPendingPaths?.length ?? status?.unstaged.length ?? 0 })}
           confirmText={t("dialogs.discardAllBtn")}
           cancelText={t("common.cancel")}
           onConfirm={handleDiscardAllConfirm}
@@ -2618,16 +2739,23 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
         />
       )}
 
-      {/* ── 中止 Rebase / Cherry-pick 确认 ──────────────────────── */}
+      {/* ── 中止 Rebase / Cherry-pick / Merge 确认 ──────────────── */}
       {confirmAbortOperation && operationState?.in_progress && (
         <ConfirmDialog
           title={
             operationState.kind === "rebase"
               ? t("dialogs.abortRebaseTitle")
-              : t("dialogs.abortCherryPickTitle")
+              : operationState.kind === "cherry-pick"
+                ? t("dialogs.abortCherryPickTitle")
+                : t("dialogs.abortMergeTitle")
           }
           message={t("dialogs.abortOperationMsg", {
-            op: operationState.kind === "rebase" ? "Rebase" : "Cherry-pick",
+            op:
+              operationState.kind === "rebase"
+                ? "Rebase"
+                : operationState.kind === "cherry-pick"
+                  ? "Cherry-pick"
+                  : "Merge",
           })}
           confirmText={t("dialogs.abortBtn")}
           cancelText={t("dialogs.continueResolveBtn")}

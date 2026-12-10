@@ -594,8 +594,8 @@ pub async fn sync_changes(state: State<'_, AppState>) -> AppResult<()> {
     }
 
     if sync.behind > 0 {
-        // 只做快进合并，避免意外产生合并提交
-        git::run_git(path, &["pull", "--ff-only"])?;
+        // 只做快进合并，避免意外产生合并提交；autostash 自动处理本地未提交修改
+        git::run_git(path, &["pull", "--ff-only", "--autostash"])?;
     }
     git::run_git(path, &["push"])?;
     Ok(())
@@ -628,9 +628,9 @@ pub async fn pull_changes(state: State<'_, AppState>) -> AppResult<()> {
 
     // 本地与远程分叉时，用 rebase 将本地提交接到远程最新提交之后
     if sync.ahead > 0 && sync.behind > 0 {
-        git::run_git(path, &["pull", "--rebase"])?;
+        git::run_git(path, &["pull", "--rebase", "--autostash"])?;
     } else {
-        git::run_git(path, &["pull", "--ff-only"])?;
+        git::run_git(path, &["pull", "--ff-only", "--autostash"])?;
     }
     Ok(())
 }
@@ -881,6 +881,115 @@ pub async fn stash_changes(
     }
 
     git::run_git(path, &args)?;
+    Ok(())
+}
+
+/// 只贮藏已暂存的修改（git stash push --staged [-- <paths>]）
+#[tauri::command]
+pub async fn stash_staged_only(
+    state: State<'_, AppState>,
+    message: Option<String>,
+    paths: Option<Vec<String>>,
+) -> AppResult<()> {
+    let repo_path = {
+        let repo_path = state.repo_path.lock().unwrap();
+        repo_path
+            .as_ref()
+            .ok_or(crate::error::AppError::NoRepository)?
+            .clone()
+    };
+    let path = Path::new(&repo_path);
+
+    let msg = message
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty());
+
+    let paths_provided = paths.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+
+    // 没有暂存变更时拒绝贮藏（pathspec 模式下按筛选后的结果判断）
+    let current = status::get_status(&repo_path)?;
+    let has_staged = if paths_provided {
+        current.staged.iter().any(|f| paths.as_ref().unwrap().contains(&f.path))
+    } else {
+        !current.staged.is_empty()
+    };
+    if !has_staged {
+        return Err(AppError::GitCommand("当前没有可贮藏的暂存变更".to_string()));
+    }
+
+    let mut args: Vec<String> = vec!["stash".to_string(), "push".to_string(), "--staged".to_string()];
+    if let Some(ref m) = msg {
+        args.push("-m".to_string());
+        args.push(m.clone());
+    }
+    if let Some(ref ps) = paths {
+        if !ps.is_empty() {
+            args.push("--".to_string());
+            for p in ps {
+                args.push(p.clone());
+            }
+        }
+    }
+
+    let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    git::run_git(path, &args_ref)?;
+    Ok(())
+}
+
+/// 贮藏工作区修改，保留暂存区（git stash push --keep-index [-- <paths>]）
+#[tauri::command]
+pub async fn stash_keep_index(
+    state: State<'_, AppState>,
+    message: Option<String>,
+    paths: Option<Vec<String>>,
+) -> AppResult<()> {
+    let repo_path = {
+        let repo_path = state.repo_path.lock().unwrap();
+        repo_path
+            .as_ref()
+            .ok_or(crate::error::AppError::NoRepository)?
+            .clone()
+    };
+    let path = Path::new(&repo_path);
+
+    let msg = message
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty());
+
+    let paths_provided = paths.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+
+    // 没有未暂存变更时拒绝贮藏
+    let current = status::get_status(&repo_path)?;
+    let has_unstaged = if paths_provided {
+        current.unstaged.iter().any(|f| paths.as_ref().unwrap().contains(&f.path))
+    } else {
+        !current.unstaged.is_empty()
+    };
+    if !has_unstaged {
+        return Err(AppError::GitCommand("当前没有可贮藏的工作区变更".to_string()));
+    }
+
+    let mut args: Vec<String> = vec![
+        "stash".to_string(),
+        "push".to_string(),
+        "--keep-index".to_string(),
+        "--include-untracked".to_string(),
+    ];
+    if let Some(ref m) = msg {
+        args.push("-m".to_string());
+        args.push(m.clone());
+    }
+    if let Some(ref ps) = paths {
+        if !ps.is_empty() {
+            args.push("--".to_string());
+            for p in ps {
+                args.push(p.clone());
+            }
+        }
+    }
+
+    let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    git::run_git(path, &args_ref)?;
     Ok(())
 }
 
@@ -1413,6 +1522,12 @@ fn cherry_pick_in_progress(repo: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn merge_in_progress(repo: &Path) -> bool {
+    repo_git_dir(repo)
+        .map(|dir| dir.join("MERGE_HEAD").exists())
+        .unwrap_or(false)
+}
+
 /// 查询当前仓库是否处于 rebase / cherry-pick 中。
 #[tauri::command]
 pub async fn get_operation_state(state: State<'_, AppState>) -> AppResult<OperationState> {
@@ -1423,6 +1538,8 @@ pub async fn get_operation_state(state: State<'_, AppState>) -> AppResult<Operat
         "rebase"
     } else if cherry_pick_in_progress(path) {
         "cherry-pick"
+    } else if merge_in_progress(path) {
+        "merge"
     } else {
         "none"
     };
@@ -1508,6 +1625,36 @@ pub async fn abort_cherry_pick(state: State<'_, AppState>) -> AppResult<()> {
     }
 
     git::run_git(path, &["cherry-pick", "--abort"])?;
+    Ok(())
+}
+
+/// 完成 Merge：冲突全部解决后用默认合并信息生成合并提交。
+#[tauri::command]
+pub async fn continue_merge(state: State<'_, AppState>) -> AppResult<()> {
+    let root = repo_path_of(&state)?;
+    let path = Path::new(&root);
+
+    if !merge_in_progress(path) {
+        return Err(AppError::GitCommand("当前没有进行中的合并操作".to_string()));
+    }
+    ensure_no_conflicts_before_continue(path)?;
+
+    // core.editor=true 避免无终端环境下弹出编辑器，沿用 Git 的默认合并信息
+    git::run_git(path, &["-c", "core.editor=true", "commit", "--no-edit"])?;
+    Ok(())
+}
+
+/// 中止 Merge，恢复到合并前的状态。
+#[tauri::command]
+pub async fn abort_merge(state: State<'_, AppState>) -> AppResult<()> {
+    let root = repo_path_of(&state)?;
+    let path = Path::new(&root);
+
+    if !merge_in_progress(path) {
+        return Err(AppError::GitCommand("当前没有进行中的合并操作".to_string()));
+    }
+
+    git::run_git(path, &["merge", "--abort"])?;
     Ok(())
 }
 
