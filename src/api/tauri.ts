@@ -274,6 +274,11 @@ export async function checkoutBranch(name: string, isRemote: boolean): Promise<v
   return invoke<void>("checkout_branch", { name, isRemote });
 }
 
+/** 将编辑后的文本内容写回工作区文件（相对仓库根目录的路径） */
+export async function writeFileContent(filePath: string, content: string): Promise<void> {
+  return invoke<void>("write_file_content", { filePath, content });
+}
+
 // ── 合并冲突可视化解决 ──────────────────────────────────────────────
 
 /** 读取冲突文件内容（通常仍带冲突标记） */

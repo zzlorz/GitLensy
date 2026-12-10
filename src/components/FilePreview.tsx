@@ -15,8 +15,9 @@ import {
   WrapText,
   Maximize2,
   Minimize2,
+  Save,
 } from "lucide-react";
-import { getFileDiff, openPath } from "../api/tauri";
+import { getFileDiff, openPath, writeFileContent } from "../api/tauri";
 import type { OpenMethod } from "../api/tauri";
 import type { ChangedFile, DiffView, FileDiff } from "../types";
 import { ensureHighlightTheme, getExtension, highlightCode } from "../lib/highlight";
@@ -31,6 +32,10 @@ interface Props {
   onClose?: () => void;
   /** 切换到变更对比模式（当文件存在 Git 变更时提供） */
   onSwitchToDiff?: () => void;
+  /** 保存时回调（用于抑制文件监听引发的全局刷新） */
+  onSaved?: () => void;
+  /** 退出编辑或关闭预览时回调（此时再静默同步变更列表） */
+  onEditEnd?: () => void;
 }
 
 // 文本文件扩展名（有高亮或需要纯文本展示）
@@ -145,6 +150,8 @@ export default function FilePreview({
   change,
   onClose,
   onSwitchToDiff,
+  onSaved,
+  onEditEnd,
 }: Props) {
   const { t } = useI18n();
   const [loading, setLoading] = useState(false);
@@ -164,9 +171,19 @@ export default function FilePreview({
   const [copiedContent, setCopiedContent] = useState(false);
   const [wrapLines, setWrapLines] = useState(false);
   const [openMenuOpen, setOpenMenuOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedFlash, setSavedFlash] = useState(false);
   const openMenuRef = useRef<HTMLDivElement>(null);
   const objectUrlRef = useRef<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const savedFlashTimerRef = useRef<number | null>(null);
+  /** 本次编辑期间是否成功保存过（退出编辑时据此决定是否刷新变更列表） */
+  const savedSinceEditRef = useRef(false);
+  const onEditEndRef = useRef(onEditEnd);
+  onEditEndRef.current = onEditEnd;
 
   const openMethods: { id: OpenMethod; label: string }[] = useMemo(
     () => [
@@ -181,6 +198,31 @@ export default function FilePreview({
   useEffect(() => {
     setOpenMenuOpen(false);
   }, [fullPath]);
+
+  // 切换文件时退出编辑状态，避免把上一个文件的内容写到新文件
+  useEffect(() => {
+    if (savedSinceEditRef.current) {
+      savedSinceEditRef.current = false;
+      onEditEndRef.current?.();
+    }
+    setEditing(false);
+    setDraft("");
+    setSaving(false);
+    setSaveError(null);
+    setSavedFlash(false);
+    if (savedFlashTimerRef.current !== null) {
+      window.clearTimeout(savedFlashTimerRef.current);
+      savedFlashTimerRef.current = null;
+    }
+  }, [fullPath]);
+
+  useEffect(() => {
+    return () => {
+      if (savedFlashTimerRef.current !== null) {
+        window.clearTimeout(savedFlashTimerRef.current);
+      }
+    };
+  }, []);
 
   // 点击外部关闭「打开方式」下拉
   useEffect(() => {
@@ -217,18 +259,19 @@ export default function FilePreview({
     };
   }, []);
 
-  // 文本内容变化时做高亮
+  // 文本内容变化时做高亮（编辑期间跳过，避免保存瞬间对整篇内容重新高亮造成卡顿）
   useEffect(() => {
     if (content === null) {
       setHighlighted(null);
       setHighlightLang(null);
       return;
     }
+    if (editing) return;
     const ext = getExtension(fullPath);
     const { html, language } = highlightCode(content, ext);
     setHighlighted(html);
     setHighlightLang(language);
-  }, [content, fullPath]);
+  }, [content, fullPath, editing]);
 
   // 加载该文件相对索引/工作区的变更，用于标注变更行
   useEffect(() => {
@@ -354,6 +397,89 @@ export default function FilePreview({
   );
   const hasChanges = changeMap.lineToBlock.size > 0;
 
+  const canEdit = fileType === "text" && content !== null && !isTruncated;
+  const isDirty = editing && content !== null && draft !== content;
+
+  /** 有未保存修改时二次确认（返回 true 表示可以放弃） */
+  const confirmDiscardEditing = (): boolean => {
+    if (!isDirty) return true;
+    return window.confirm(t("filePreview.discardChangesConfirm"));
+  };
+
+  /** 退出编辑时，如果本次编辑保存过，再通知父组件静默同步变更列表 */
+  const notifyEditEndIfSaved = () => {
+    if (!savedSinceEditRef.current) return;
+    savedSinceEditRef.current = false;
+    onEditEndRef.current?.();
+  };
+
+  const handleToggleEditing = () => {
+    if (saving) return;
+    if (editing) {
+      if (!confirmDiscardEditing()) return;
+      setEditing(false);
+      setDraft("");
+      setSaveError(null);
+      notifyEditEndIfSaved();
+    } else {
+      if (!canEdit) return;
+      setDraft(content ?? "");
+      setSaveError(null);
+      setPopover(null);
+      savedSinceEditRef.current = false;
+      setEditing(true);
+    }
+  };
+
+  const handleCancelEditing = () => {
+    if (!confirmDiscardEditing()) return;
+    setEditing(false);
+    setDraft("");
+    setSaveError(null);
+    notifyEditEndIfSaved();
+  };
+
+  const handleClosePreview = () => {
+    if (!confirmDiscardEditing()) return;
+    notifyEditEndIfSaved();
+    onClose?.();
+  };
+
+  const handleSwitchToDiff = () => {
+    if (!confirmDiscardEditing()) return;
+    notifyEditEndIfSaved();
+    onSwitchToDiff?.();
+  };
+
+  const handleSave = async () => {
+    if (!editing || saving) return;
+    // 内容没有变化时无需写盘
+    if (content !== null && draft === content) return;
+
+    setSaving(true);
+    setSaveError(null);
+    // 先通知父组件抑制文件监听器，再写盘，确保监听事件不会触发全局刷新
+    onSaved?.();
+    try {
+      await writeFileContent(relPath.replace(/\\/g, "/"), draft);
+      savedSinceEditRef.current = true;
+      // 更新基准内容，但保持编辑模式，避免保存后编辑器滚动位置和光标跳动
+      setContent(draft);
+      setSavedFlash(true);
+      if (savedFlashTimerRef.current !== null) {
+        window.clearTimeout(savedFlashTimerRef.current);
+      }
+      savedFlashTimerRef.current = window.setTimeout(() => {
+        setSavedFlash(false);
+        savedFlashTimerRef.current = null;
+      }, 2000);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   /** 点击变更行：在鼠标位置弹出变更前/变更后对比浮窗 */
   const handleLineClick = (e: React.MouseEvent, blockIndex: number) => {
     const block = changeMap.blocks[blockIndex];
@@ -431,7 +557,7 @@ export default function FilePreview({
             <button
               type="button"
               className="file-preview-switch-btn"
-              onClick={onSwitchToDiff}
+              onClick={handleSwitchToDiff}
               title={t("filePreview.switchToDiffTooltip")}
             >
               <Diff size={12} />
@@ -472,8 +598,39 @@ export default function FilePreview({
 
           {isTruncated && <span className="file-preview-truncated-badge">{t("filePreview.truncated")}</span>}
 
+          {savedFlash && (
+            <span className="file-preview-meta-item" style={{ color: "var(--added-color)" }}>
+              {t("filePreview.saved")}
+            </span>
+          )}
+
           {fileType === "text" && (
             <>
+              <button
+                type="button"
+                className={`file-preview-edit-toggle ${editing ? "on" : ""} ${
+                  ((!canEdit && !editing) || saving) ? "disabled" : ""
+                }`}
+                onClick={handleToggleEditing}
+                aria-disabled={(!canEdit && !editing) || saving}
+                title={
+                  !canEdit && !editing
+                    ? isTruncated
+                      ? t("filePreview.editDisabledTruncated")
+                      : t("filePreview.editDisabled")
+                    : editing
+                      ? t("filePreview.editOffTooltip")
+                      : t("filePreview.editOnTooltip")
+                }
+                role="switch"
+                aria-checked={editing}
+                aria-label={t("filePreview.edit")}
+              >
+                <span className="file-preview-edit-toggle-track">
+                  <span className="file-preview-edit-toggle-thumb" />
+                </span>
+                <span>{t("filePreview.edit")}</span>
+              </button>
               <button
                 type="button"
                 className={`file-preview-action ${wrapLines ? "active" : ""}`}
@@ -482,14 +639,16 @@ export default function FilePreview({
               >
                 <WrapText size={13} />
               </button>
-              <button
-                type="button"
-                className="file-preview-action"
-                onClick={handleCopyContent}
-                title={copiedContent ? t("filePreview.copiedAllCode") : t("filePreview.copyAllCode")}
-              >
-                {copiedContent ? <Check size={13} style={{ color: "var(--added-color)" }} /> : <Copy size={13} />}
-              </button>
+              {!editing && (
+                <button
+                  type="button"
+                  className="file-preview-action"
+                  onClick={handleCopyContent}
+                  title={copiedContent ? t("filePreview.copiedAllCode") : t("filePreview.copyAllCode")}
+                >
+                  {copiedContent ? <Check size={13} style={{ color: "var(--added-color)" }} /> : <Copy size={13} />}
+                </button>
+              )}
             </>
           )}
 
@@ -524,7 +683,7 @@ export default function FilePreview({
             <button
               type="button"
               className="file-preview-close-btn"
-              onClick={onClose}
+              onClick={handleClosePreview}
               title={t("filePreview.closePreview")}
             >
               <X size={14} />
@@ -542,7 +701,7 @@ export default function FilePreview({
           </div>
         )}
 
-        {fileType === "text" && highlighted !== null && (
+        {fileType === "text" && highlighted !== null && !editing && (
           <pre
             className={`file-preview-text file-preview-text-lines hljs ${wrapLines ? "wrap-lines" : ""}`}
             style={{ margin: 0, padding: 0 }}
@@ -574,6 +733,63 @@ export default function FilePreview({
               })}
             </code>
           </pre>
+        )}
+
+        {fileType === "text" && editing && (
+          <div className="file-preview-editor">
+            <textarea
+              className={`file-preview-editor-input ${wrapLines ? "wrap-lines" : ""}`}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                  e.preventDefault();
+                  handleSave();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  handleCancelEditing();
+                }
+              }}
+              spellCheck={false}
+              autoFocus
+            />
+            <div className="file-preview-editor-footer">
+              <div className="file-preview-editor-status">
+                {saveError ? (
+                  <span className="file-preview-editor-error" title={saveError}>
+                    <AlertTriangle size={13} />
+                    <span>{t("filePreview.saveFailed")}: {saveError}</span>
+                  </span>
+                ) : isDirty ? (
+                  <span className="file-preview-editor-dirty">
+                    <span className="file-preview-editor-dot" />
+                    {t("filePreview.unsavedChanges")}
+                  </span>
+                ) : (
+                  <span className="file-preview-editor-hint">{t("filePreview.editorHint")}</span>
+                )}
+              </div>
+              <div className="file-preview-editor-actions">
+                <button
+                  type="button"
+                  className="file-preview-editor-btn"
+                  onClick={handleCancelEditing}
+                  disabled={saving}
+                >
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="file-preview-editor-btn primary"
+                  onClick={handleSave}
+                  disabled={saving || !isDirty}
+                >
+                  {saving ? <Loader2 size={13} className="spin" /> : <Save size={13} />}
+                  <span>{saving ? t("filePreview.saving") : t("common.save")}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {fileType === "image" && imageUrl && (

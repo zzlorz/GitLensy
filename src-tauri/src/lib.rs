@@ -64,6 +64,7 @@ pub fn run() {
             commands::open_with_method,
             commands::get_branches,
             commands::checkout_branch,
+            commands::write_file_content,
             commands::get_conflict_file,
             commands::resolve_conflict,
             commands::mark_conflict_resolved,

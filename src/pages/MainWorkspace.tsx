@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
-  GitBranch, RotateCw, FolderSync, Terminal, MoreHorizontal, Tag, Archive, ArchiveRestore, Trash2,
+  GitBranch, RotateCw, Terminal, MoreHorizontal, Tag, Archive, ArchiveRestore, Trash2,
   FileCode2, AlertTriangle, Loader2, GitCommit, Search, Settings, X,
   Download, Upload, ChevronDown, Check, ExternalLink,
   Pencil, GitMerge, GitCompare, RotateCcw, Copy,
@@ -213,6 +213,8 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
   const lastDiffViewKeyRef = useRef<string | null>(null);
   /** 最近一次状态刷新的时间，用于抑制文件监听引起的重复刷新 */
   const lastStatusLoadRef = useRef(0);
+  /** 应用内保存文件后的一段时间内忽略文件监听事件，避免整页自动刷新 */
+  const saveSuppressUntilRef = useRef(0);
   const selectedFileRef = useRef<ChangedFile | null>(null);
   selectedFileRef.current = selectedFile;
 
@@ -352,6 +354,25 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
   useEffect(() => {
     loadStatus();
   }, [loadStatus]);
+
+  /**
+   * 应用内保存文件后：设置抑制窗口，拦截紧随其后的 repo-changed
+   * 文件监听事件，保证保存瞬间界面完全静止，不触发全量刷新。
+   */
+  const handleFileSaved = useCallback(() => {
+    lastStatusLoadRef.current = Date.now();
+    saveSuppressUntilRef.current = Date.now() + 5000;
+  }, []);
+
+  /**
+   * 退出编辑 / 关闭预览后：延长抑制窗口，确保保存 → 退出编辑的完整
+   * 链路上文件监听都被拦住，diff 缓存一并清掉等待下一次自然刷新。
+   */
+  const handleFileEditEnd = useCallback(() => {
+    lastStatusLoadRef.current = Date.now();
+    saveSuppressUntilRef.current = Math.max(saveSuppressUntilRef.current, Date.now() + 5000);
+    diffCache.current.clear();
+  }, []);
 
   // ── 窗口获得焦点时自动刷新变更列表 ────────────────────────────────────
   const loadStatusRef = useRef(loadStatus);
@@ -614,6 +635,19 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [loadStatus]);
+
+  /** 取消所有暂存（保留工作区修改，逐文件取消暂存后统一刷新） */
+  const handleUnstageAll = useCallback(async () => {
+    if (!status || status.staged.length === 0) return;
+    try {
+      for (const file of status.staged) {
+        await revertFile(file.path, "staged");
+      }
+      await loadStatus();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [loadStatus, status]);
 
   /** 确认放弃所有工作区变更 */
   const handleDiscardAllConfirm = useCallback(async () => {
@@ -1330,6 +1364,8 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
   const handleAutoRefreshRef = useRef<() => void>(() => {});
   handleAutoRefreshRef.current = () => {
     const now = Date.now();
+    // 应用内保存文件后全量抑制（双保险：repo-changed 监听之外再加一层）
+    if (now < saveSuppressUntilRef.current) return;
     // 短时间内重复触发（如快速切窗）时合并为一次
     if (now - lastAutoRefreshRef.current < 1200) return;
     lastAutoRefreshRef.current = now;
@@ -1366,6 +1402,8 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
     let unlisten: (() => void) | undefined;
 
     listen("repo-changed", () => {
+      // 应用内保存文件后，忽略文件监听器延迟送达的事件
+      if (Date.now() < saveSuppressUntilRef.current) return;
       // 应用自身的 Git 操作刚刷新过状态时，忽略紧随其后的文件事件
       if (Date.now() - lastStatusLoadRef.current < 1200) return;
       handleAutoRefreshRef.current();
@@ -1920,55 +1958,38 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
             tagsByCommit={tagsByCommit}
             uncommittedContent={
               status ? (
-                <>
-                  <FileList
-                    status={status}
-                    selectedPath={selectedFile?.path ?? null}
-                    onSelect={handleSelectChangedFile}
-                    onRevert={handleRevert}
-                    onStage={handleStage}
-                    onUnstage={handleUnstage}
-                    onPreview={handlePreviewChangedFile}
-                    onOpenAllChanges={handleOpenAllChanges}
-                    onStageAll={handleStageAll}
-                    onDiscardAll={() => setConfirmDiscardAll(true)}
-                  />
-                  {showSync && (
-                    <div className="sidebar-uncommitted-actions">
-                      <button
-                        type="button"
-                        className="uncommitted-sync-btn"
-                        onClick={handleSync}
-                        disabled={syncing}
-                        title={t("uncommittedPanel.syncTooltip")}
-                      >
-                        <FolderSync size={12} />
-                        <span>{syncing ? t("uncommittedPanel.syncing") : t("uncommittedPanel.syncChanges")}</span>
-                        {syncStatus && syncStatus.ahead > 0 && (
-                          <span className="uncommitted-sync-count" title={t("uncommittedPanel.syncAheadTooltip", { count: syncStatus.ahead })}>
-                            {syncStatus.ahead}
-                          </span>
-                        )}
-                      </button>
-                    </div>
-                  )}
-                  {status.staged.length > 0 && (
-                    <CommitComposer
-                      message={commitMessage}
-                      onMessageChange={setCommitMessage}
-                      onKeyDown={handleCommitKeyDown}
-                      onCommit={handleCommit}
-                      amendMode={amendMode}
-                      onToggleAmend={() => setAmendMode((v) => !v)}
-                      committing={committing}
-                      hasCommits={commits.length > 0}
-                      stagedCount={status.staged.length}
-                      isMac={isMac}
-                    />
-                  )}
-                </>
+                <FileList
+                  status={status}
+                  selectedPath={selectedFile?.path ?? null}
+                  onSelect={handleSelectChangedFile}
+                  onRevert={handleRevert}
+                  onStage={handleStage}
+                  onUnstage={handleUnstage}
+                  onPreview={handlePreviewChangedFile}
+                  onOpenAllChanges={handleOpenAllChanges}
+                  onStageAll={handleStageAll}
+                  onDiscardAll={() => setConfirmDiscardAll(true)}
+                  onUnstageAll={handleUnstageAll}
+                />
               ) : undefined
             }
+          />
+
+          <CommitComposer
+            message={commitMessage}
+            onMessageChange={setCommitMessage}
+            onKeyDown={handleCommitKeyDown}
+            onCommit={handleCommit}
+            amendMode={amendMode}
+            onToggleAmend={() => setAmendMode((v) => !v)}
+            committing={committing}
+            hasCommits={commits.length > 0}
+            stagedCount={status?.staged.length ?? 0}
+            isMac={isMac}
+            showSync={showSync}
+            onSync={handleSync}
+            syncing={syncing}
+            syncAhead={syncStatus?.ahead ?? 0}
           />
         </div>
 
@@ -2031,6 +2052,8 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
                               relPath={selectedFile.path}
                               change={selectedFile}
                               onSwitchToDiff={() => setRightPanelMode("diff")}
+                              onSaved={handleFileSaved}
+                              onEditEnd={handleFileEditEnd}
                             />
                           </div>
                         )}
@@ -2154,6 +2177,8 @@ export default function MainWorkspace({ repo, onCloseRepo, onRepoUpdate, onOpenS
               relPath={selectedFolderFile.relPath}
               change={selectedFolderChange}
               onClose={() => setSelectedFolderFile(null)}
+              onSaved={handleFileSaved}
+              onEditEnd={handleFileEditEnd}
               onSwitchToDiff={
                 selectedFolderChange
                   ? () => {

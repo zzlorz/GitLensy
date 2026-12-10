@@ -21,6 +21,8 @@ interface Props {
   onStageAll: () => void;
   /** 放弃所有工作区变更 */
   onDiscardAll: () => void;
+  /** 取消所有暂存（保留工作区修改） */
+  onUnstageAll: () => void;
 }
 
 function StatusBadge({ status }: { status: FileStatus }) {
@@ -231,6 +233,7 @@ export default function FileList({
   onOpenAllChanges,
   onStageAll,
   onDiscardAll,
+  onUnstageAll,
 }: Props) {
   const { t } = useI18n();
 
@@ -286,6 +289,16 @@ export default function FileList({
         onStage={onStage}
         onUnstage={onUnstage}
         onPreview={onPreview}
+        headerActions={
+          <button
+            type="button"
+            className="file-action-btn"
+            title={t("fileList.unstageAllTooltip")}
+            onClick={onUnstageAll}
+          >
+            <Minus size={13} />
+          </button>
+        }
         scope="staged"
         defaultCollapsed={false}
       />

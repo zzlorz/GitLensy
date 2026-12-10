@@ -1220,6 +1220,20 @@ fn validate_branch_name(repo: &Path, name: &str) -> AppResult<()> {
     Ok(())
 }
 
+// ── 工作区文件编辑 ─────────────────────────────────────────────────────
+
+/// 将编辑后的文本内容写回工作区文件。
+#[tauri::command]
+pub async fn write_file_content(
+    file_path: String,
+    content: String,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    let root = repo_path_of(&state)?;
+    let full = safe_repo_file(&root, &file_path)?;
+    std::fs::write(&full, content).map_err(AppError::Io)
+}
+
 // ── 合并冲突可视化解决 ─────────────────────────────────────────────────
 
 /// 读取冲突文件的原始内容（工作区中通常仍带有冲突标记）。

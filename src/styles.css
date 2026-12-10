@@ -1,4 +1,4 @@
-:root,
+oject-rail-badge:root,
 [data-theme="dark"] {
   --bg-primary: #0d1117;
   --bg-secondary: #161b22;
@@ -491,6 +491,7 @@ input {
   font-family: var(--font-family);
   font-weight: 600;
   text-transform: uppercase;
+  color: #fff;
 }
 
 .repo-avatar-num {
@@ -503,7 +504,6 @@ input {
   line-height: 1;
   padding: 0 1.5px;
   border-radius: 2px;
-  background-color: rgba(0, 0, 0, 0.45);
   color: #fff;
   pointer-events: none;
 }
@@ -1006,7 +1006,7 @@ input {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 18px;
   padding: 6px 0 10px;
   width: 100%;
 }
@@ -1041,8 +1041,8 @@ input {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: 1px dashed var(--border-color);
   border-radius: 6px;
   background: transparent;
@@ -1068,31 +1068,43 @@ input {
   border-radius: 7px;
   flex-shrink: 0;
   border: none;
-  background: transparent;
+  color: #333333;
+  background-color: color-mix(in srgb, var(--text-muted) 50%, white);
   cursor: pointer;
   position: relative;
-  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+  opacity: 0.85;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
 }
 
 .project-rail-item:hover {
+  opacity: 1;
   background-color: var(--bg-hover);
 }
 
 .project-rail-item.active {
-  background-color: var(--bg-active);
-  box-shadow: 0 0 0 1.5px var(--accent-color);
-}
-
-/* 保留 RepoAvatar 独立背景色，确保折叠态项目之间边界清晰可辨 */
-.project-rail-item .repo-avatar {
+  background-color: color-mix(in srgb, var(--accent-color) 80%, white);
   color: #ffffff;
-  font-size: 11.5px !important;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
-  transition: filter 0.12s ease;
+  opacity: 1;
+  box-shadow: none;
 }
 
-.project-rail-item:hover .repo-avatar {
-  filter: brightness(1.06);
+.project-rail-item.active:hover {
+  background-color: color-mix(in srgb, var(--accent-color) 72%, white);
+  opacity: 1;
+}
+
+/* 头像只负责字母，背景全部透明 */
+.project-rail-item .repo-avatar {
+  color: #d4d4d4;
+  background-color: transparent !important;
+  font-size: 11.5px !important;
+  box-shadow: none;
+  transition: color 0.12s ease;
+}
+
+/* 选中项目：字母白色 */
+.project-rail-item.active .repo-avatar {
+  color: #ffffff;
 }
 
 .project-sidebar-search {
@@ -1114,7 +1126,7 @@ input {
 
 .project-sidebar-search-input {
   width: 100%;
-  height: 26px;
+  height: 24px;
   padding: 0 24px 0 26px;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -1355,8 +1367,8 @@ input {
 }
 
 .sidebar-search {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 6px 12px;
+  /* border-bottom: 1px solid var(--border-subtle); */
   position: relative;
   display: flex;
   align-items: center;
@@ -1371,11 +1383,12 @@ input {
 
 .sidebar-search-input {
   width: 100%;
-  padding: 6px 28px 6px 32px;
-  background-color: var(--bg-primary);
-  border: 1px solid var(--border-color);
+  height: 24px;
+  padding: 0px 28px 0px 32px;
+  background-color: var(--bg-chrome);
+  border: 1px solid var(--bg-chrome);
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-primary);
   outline: none;
   transition: border-color 0.15s;
@@ -2098,6 +2111,8 @@ input {
   border: 1px solid var(--border-color);
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .all-changes-tool-btn:hover,
@@ -2235,18 +2250,28 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: nowrap;
 }
 
 .diff-path {
   font-family: var(--font-mono);
   font-size: 13px;
   color: var(--text-primary);
-  word-break: break-all;
   display: flex;
   align-items: center;
   gap: 8px;
   user-select: text;
   -webkit-user-select: text;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.diff-path > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .diff-path-icon {
@@ -2262,6 +2287,7 @@ input {
   align-items: center;
   justify-content: center;
   transition: all 0.15s;
+  flex-shrink: 0;
 }
 
 .diff-copy-btn:hover {
@@ -2275,6 +2301,12 @@ input {
   gap: 12px;
   font-size: 12px;
   color: var(--text-secondary);
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.diff-info > * {
+  flex-shrink: 0;
 }
 
 .diff-status-pill {
@@ -2287,6 +2319,7 @@ input {
   font-weight: 500;
   background-color: var(--bg-tertiary);
   border: 1px solid var(--border-color);
+  white-space: nowrap;
 }
 
 .diff-stat-pill {
@@ -2298,6 +2331,7 @@ input {
   font-size: 11px;
   font-family: var(--font-mono);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .diff-stat-pill.add {
@@ -2380,6 +2414,7 @@ input {
   padding: 2px;
   border-radius: 6px;
   border: none;
+  flex-shrink: 0;
 }
 
 .diff-view-btn {
@@ -2389,6 +2424,8 @@ input {
   font-weight: 500;
   color: var(--text-secondary);
   transition: all 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .diff-view-btn.active {
@@ -2951,7 +2988,7 @@ input {
 
 /* Sidebar Tabs */
 .sidebar-tabs-container {
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: space-between;
   padding: 0 10px 0 14px;
@@ -3117,7 +3154,7 @@ input {
 .commit-item {
   display: flex;
   align-items: center;
-  height: 52px;
+  height: 50px;
   flex-shrink: 0;
   padding: 0 12px;
   cursor: pointer;
@@ -3182,7 +3219,7 @@ input {
 }
 
 .commit-item-graph {
-  height: 52px;
+  height: 50px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -3197,14 +3234,14 @@ input {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .commit-subject {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
@@ -3478,60 +3515,6 @@ input {
   background-color: var(--bg-primary);
 }
 
-/* 暂存区变更下方的同步操作栏（仅在可 Sync Changes 时显示） */
-.sidebar-uncommitted-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  background-color: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.uncommitted-sync-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background-color: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.15s;
-  white-space: nowrap;
-}
-
-.uncommitted-sync-btn:hover:not(:disabled) {
-  background-color: var(--bg-hover);
-}
-
-.uncommitted-sync-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* Sync Changes 按钮上的待同步数量 */
-.uncommitted-sync-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background-color: var(--accent-color);
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
 /* 未提交视图：Diff 展示区 */
 .uncommitted-body {
   flex: 1;
@@ -3579,7 +3562,7 @@ input {
 
 .commit-uncommitted-expand .file-name,
 .commit-uncommitted-expand .file-base {
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .commit-uncommitted-expand .file-dir,
@@ -3596,25 +3579,38 @@ input {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* 暂存区变更底部的 Commit 输入与操作区 */
+/* 暂存区变更底部的 Commit 输入与操作区（输入框与按钮一体化） */
 .sidebar-commit-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
   padding: 9px 10px 10px;
   background-color: var(--bg-secondary);
+  border-top: 1px solid var(--border-subtle);
   flex-shrink: 0;
   animation: repo-dropdown-in 0.12s ease-out;
 }
 
+.sidebar-commit-box {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--added-line-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.sidebar-commit-box:focus-within {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 2px rgba(63, 185, 80, 0.15);
+}
+
 .sidebar-commit-textarea {
   width: 100%;
-  min-height: 56px;
-  max-height: 150px;
-  padding: 7px 9px;
-  background-color: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  min-height: 80px;
+  max-height: 200px;
+  padding: 8px 10px 5px;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
   color: var(--text-primary);
   font-family: inherit;
   font-size: 12px;
@@ -3623,7 +3619,6 @@ input {
   outline: none;
   user-select: text;
   -webkit-user-select: text;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .sidebar-commit-textarea::placeholder {
@@ -3631,32 +3626,36 @@ input {
 }
 
 .sidebar-commit-textarea:focus {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 2px rgba(63, 185, 80, 0.15);
+  border: none;
+  box-shadow: none;
 }
 
-.sidebar-commit-actions {
+/* 输入框内嵌的操作工具栏 */
+.sidebar-commit-toolbar {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 6px;
+  padding: 6px;
+  /* border-top: 1px solid var(--border-subtle); */
+  /* background-color: var(--bg-secondary); */
 }
 
 .sidebar-commit-amend-btn {
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-width: 58px;
-  padding: 5px 9px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background-color: var(--bg-tertiary);
+  border-radius: 5px;
+  background-color: transparent;
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
+  white-space: nowrap;
   transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 }
 
@@ -3679,17 +3678,20 @@ input {
 .sidebar-commit-submit-btn {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 5px 10px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
   border: none;
-  border-radius: 6px;
+  border-radius: 5px;
   background-color: var(--accent-color);
   color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 0.15s, opacity 0.15s;
 }
 
@@ -3703,29 +3705,80 @@ input {
   filter: grayscale(0.2);
 }
 
-.sidebar-commit-submit-main {
-  display: flex;
+.sidebar-commit-submit-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-commit-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.2);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sidebar-commit-amend-btn.active ~ .sidebar-commit-submit-btn .sidebar-commit-count {
+  background-color: rgba(224, 164, 88, 0.18);
+}
+
+/* 提交按钮后面的「同步到远程」按钮（提交后暂存区为空且本地领先远程时显示） */
+.sidebar-commit-sync-btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 12px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--accent-color);
+  border-radius: 5px;
+  background-color: transparent;
+  color: var(--accent-color);
+  font-size: 11px;
   font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
   white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s;
 }
 
-.sidebar-commit-submit-badge {
-  font-size: 10px;
-  font-weight: 500;
-  opacity: 0.9;
-  letter-spacing: 0.15px;
-  white-space: nowrap;
+.sidebar-commit-sync-btn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent-color) 15%, transparent);
+}
+
+.sidebar-commit-sync-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sidebar-commit-sync-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
 }
 
-.sidebar-commit-submit-badge.muted {
-  opacity: 0.7;
+.sidebar-commit-sync-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: var(--accent-color);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 .commit-uncommitted-chevron {
@@ -4606,6 +4659,7 @@ input {
   border-bottom: 1px solid var(--border-subtle);
   background-color: var(--bg-secondary);
   flex-shrink: 0;
+  flex-wrap: nowrap;
 }
 
 .file-preview-header-path {
@@ -4699,6 +4753,11 @@ input {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.file-preview-header-meta > * {
+  flex-shrink: 0;
 }
 
 /* 预览头部的「在编辑器中打开」及其他操作 */
@@ -4725,6 +4784,192 @@ input {
 .file-preview-action.active {
   background-color: var(--accent-subtle);
   color: var(--accent-color);
+}
+
+/* 编辑模式开关（滑块样式） */
+.file-preview-edit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-tertiary);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.file-preview-edit-toggle:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+
+.file-preview-edit-toggle:disabled,
+.file-preview-edit-toggle.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.file-preview-edit-toggle.on {
+  color: var(--accent-color);
+  background-color: var(--accent-subtle);
+  border-color: rgba(47, 129, 247, 0.4);
+}
+
+.file-preview-edit-toggle-track {
+  position: relative;
+  width: 22px;
+  height: 12px;
+  border-radius: 999px;
+  background-color: var(--border-color);
+  transition: background-color 0.15s ease;
+}
+
+.file-preview-edit-toggle.on .file-preview-edit-toggle-track {
+  background-color: var(--accent-color);
+}
+
+.file-preview-edit-toggle-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+
+.file-preview-edit-toggle.on .file-preview-edit-toggle-thumb {
+  transform: translateX(10px);
+}
+
+/* 文本编辑区 */
+.file-preview-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-primary);
+}
+
+.file-preview-editor-input {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  outline: none;
+  resize: none;
+  background-color: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--preview-font-size);
+  line-height: var(--preview-line-height);
+  white-space: pre;
+  overflow: auto;
+  tab-size: 2;
+}
+
+.file-preview-editor-input.wrap-lines {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.file-preview-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--bg-secondary);
+}
+
+.file-preview-editor-status {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.file-preview-editor-hint {
+  color: var(--text-muted);
+}
+
+.file-preview-editor-dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning-color);
+  font-weight: 500;
+}
+
+.file-preview-editor-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--warning-color);
+}
+
+.file-preview-editor-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--error-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-preview-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.file-preview-editor-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.file-preview-editor-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.file-preview-editor-btn.primary {
+  border-color: var(--accent-color);
+  background-color: var(--accent-color);
+  color: #ffffff;
+}
+
+.file-preview-editor-btn.primary:hover:not(:disabled) {
+  background-color: var(--accent-hover, var(--accent-color));
+  color: #ffffff;
+}
+
+.file-preview-editor-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .file-preview-meta-item {
